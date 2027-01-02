@@ -1,104 +1,42 @@
-function main(config) {
-  "use strict";
+[custom]
+; --- 策略组设置 ---
 
-  // 自定义直连及代理域名（按需填写，例如 "example.com"）
-  const directDomains = [];
-  const proxyDomains = [];
+; 1. 【基础核心组】
+custom_proxy_group=🚀 节点选择`select`[]♻️ 自动选择`[]🔯 故障转移`[]🔮 负载均衡`[]DIRECT`.*
 
-  // 读取原订阅节点
-  const nodes = Array.isArray(config.proxies)
-    ? config.proxies : [];
+; 2. 【功能辅助组】
+custom_proxy_group=♻️ 自动选择`url-test`.*`http://www.gstatic.com/generate_204`300,,50
+custom_proxy_group=🔯 故障转移`fallback`.*`http://www.gstatic.com/generate_204`300,,50
+custom_proxy_group=🔮 负载均衡`load-balance`.*`http://www.gstatic.com/generate_204`300
 
-  const providers = Object.keys(
-    config["proxy-providers"] || {}
-  );
+; 3. 【直连、拦截与兜底】
+custom_proxy_group=🎯 全球直连`select`[]DIRECT`[]🚀 节点选择
+custom_proxy_group=🛑 全球拦截`select`[]REJECT`[]DIRECT
+custom_proxy_group=🐟 漏网之鱼`select`[]DIRECT`[]🚀 节点选择`[]♻️ 自动选择
 
-  const reserved = [
-    "DIRECT", "REJECT", "REJECT-DROP",
-    "PASS", "COMPATIBLE"
-  ];
 
-  const nodeNames = [...new Set(nodes
-    .filter(node =>
-      node &&
-      typeof node.name === "string" &&
-      !reserved.includes(node.name.toUpperCase()) &&
-      !["direct", "reject", "pass", "dns"]
-        .includes(String(node.type).toLowerCase())
-    )
-    .map(node => node.name))];
+; --- 规则集设置 ---
 
-  if (nodeNames.length === 0 && providers.length === 0) {
-    throw new Error("订阅中没有可用的代理节点或代理集合");
-  }
+; 0. 【最高优先级：局域网 & 自定义直连（Zoom & Sage）】
+ruleset=🎯 全球直连,https://raw.githubusercontent.com/ACL4SSR/ACL4SSR/master/Clash/LocalAreaNetwork.list
+ruleset=🎯 全球直连,[]DOMAIN-SUFFIX,zoom.us
+ruleset=🎯 全球直连,[]DOMAIN-SUFFIX,zoom.com
+ruleset=🎯 全球直连,[]DOMAIN-SUFFIX,zoomgov.com
+ruleset=🎯 全球直连,[]DOMAIN-SUFFIX,sagepub.com
+ruleset=🎯 全球直连,[]DOMAIN-SUFFIX,sage.com
 
-  // 创建唯一的黑名单代理组，避免与节点名称冲突
-  const usedNames = new Set(
-    nodes.map(node => node && node.name)
-  );
+; 1. 【去广告 - 稳定版】
+ruleset=🛑 全球拦截,https://raw.githubusercontent.com/ACL4SSR/ACL4SSR/master/Clash/BanAD.list
+ruleset=🛑 全球拦截,https://raw.githubusercontent.com/ACL4SSR/ACL4SSR/master/Clash/BanProgramAD.list
+ruleset=🛑 全球拦截,https://raw.githubusercontent.com/ACL4SSR/ACL4SSR/master/Clash/BanEasyListChina.list
 
-  let policy = "黑名单代理";
+; 2. 【常规代理列表】
+ruleset=🚀 节点选择,https://raw.githubusercontent.com/ACL4SSR/ACL4SSR/master/Clash/Telegram.list
+ruleset=🚀 节点选择,https://raw.githubusercontent.com/ACL4SSR/ACL4SSR/master/Clash/ProxyMedia.list
+ruleset=🚀 节点选择,https://raw.githubusercontent.com/ACL4SSR/ACL4SSR/master/Clash/ProxyLite.list
 
-  for (let i = 2; usedNames.has(policy); i++) {
-    policy = "黑名单代理-" + i;
-  }
+; 3. 【兜底直连】
+ruleset=🐟 漏网之鱼,[]FINAL
 
-  const group = {
-    name: policy,
-    type: "select",
-    "empty-fallback": "REJECT"
-  };
-
-  if (nodeNames.length) group.proxies = nodeNames;
-  if (providers.length) group.use = providers;
-
-  // 覆盖原订阅的所有分组，只保留这一个代理组
-  config["proxy-groups"] = [group];
-
-  // MetaCubeX MRS 规则集
-  const base =
-    "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/geo/";
-
-  const provider = (kind, region) => ({
-    type: "http",
-    behavior: kind === "geoip" ? "ipcidr" : "domain",
-    format: "mrs",
-    interval: 86400,
-    path: "./ruleset/blacklist-" + kind + "-" + region + ".mrs",
-    url: base + kind + "/" + region + ".mrs",
-    proxy: policy
-  });
-
-  // 覆盖原订阅的 rule-providers，防止旧规则集引用已删除的分组导致报错
-  config["rule-providers"] = {
-    bl_private_domain: provider("geosite", "private"),
-    bl_private_ip: provider("geoip", "private"),
-    bl_cn_domain: provider("geosite", "cn"),
-    bl_gfw_domain: provider("geosite", "gfw"),
-    bl_foreign_domain: provider("geosite", "geolocation-!cn"),
-    bl_telegram_ip: provider("geoip", "telegram")
-  };
-
-  // 黑名单分流规则：命中黑名单走代理，未命中一律直连
-  config.rules = [
-    ...proxyDomains.map(domain =>
-      "DOMAIN-SUFFIX," + domain + "," + policy
-    ),
-
-    ...directDomains.map(domain =>
-      "DOMAIN-SUFFIX," + domain + ",DIRECT"
-    ),
-
-    "RULE-SET,bl_private_domain,DIRECT",
-    "RULE-SET,bl_private_ip,DIRECT,no-resolve",
-    "RULE-SET,bl_cn_domain,DIRECT",
-    "RULE-SET,bl_gfw_domain," + policy,
-    "RULE-SET,bl_foreign_domain," + policy,
-    "RULE-SET,bl_telegram_ip," + policy + ",no-resolve",
-    "MATCH,DIRECT"
-  ];
-
-  config.mode = "rule";
-
-  return config;
-}
+enable_rule_generator=true
+overwrite_original_rules=true
